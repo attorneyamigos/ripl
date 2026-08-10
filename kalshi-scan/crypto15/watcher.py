@@ -22,9 +22,11 @@ Run:  python3 watcher.py            # watch + alert + log
 Alerts: install the ntfy app, subscribe to your topic, then
   NTFY_TOPIC="some-unguessable-string" python3 watcher.py
 """
-import csv, json, os, sys, time, urllib.request, urllib.parse
+import csv, json, os, sys, time, traceback, urllib.request, urllib.parse
 from collections import defaultdict, deque
 from datetime import datetime
+
+VERSION = "v3-diag"
 
 # ---------------- config ----------------
 API = "https://api.elections.kalshi.com/trade-api/v2"
@@ -49,7 +51,7 @@ def get(path, **params):
     url = f"{API}{path}" + ("?" + urllib.parse.urlencode(params) if params else "")
     req = urllib.request.Request(url, headers={"User-Agent": "aa-crypto15-watcher"})
     with urllib.request.urlopen(req, timeout=10) as r:
-        return json.load(r)
+        return json.load(r) or {}
 
 def notify(title, msg):
     print(f"[{datetime.now():%H:%M:%S}] {title}: {msg}", flush=True)
@@ -234,7 +236,7 @@ def _prod(xs):
 def main():
     if "--report" in sys.argv:
         report(); return
-    print(f"watching 15m crypto ({', '.join(ASSETS)}) poll={POLL_SEC}s "
+    print(f"watcher {VERSION} — 15m crypto ({', '.join(ASSETS)}) poll={POLL_SEC}s "
           f"ntfy={'ON:' + NTFY_TOPIC if NTFY_TOPIC else 'OFF (set NTFY_TOPIC)'}",
           flush=True)
     hist = defaultdict(lambda: deque(maxlen=LOOKBACK))
@@ -265,8 +267,8 @@ def main():
                 settle_pending(); last_settle = time.time()
         except KeyboardInterrupt:
             break
-        except Exception as e:
-            print(f"loop error: {e}", flush=True)
+        except Exception:
+            traceback.print_exc()
         time.sleep(POLL_SEC)
 
 if __name__ == "__main__":
