@@ -69,34 +69,53 @@ def _ts(s):
 def asset_of(t):
     return next((a for a in ASSETS if a in t), "?")
 
-def discover_15m_events():
-    """Crypto events whose live window closes 3-21 minutes out.
-    Series tickers drift, so discover by asset name + window shape."""
-    events, cats = [], ("Cryptocurrency", "Crypto", "Financials")
-    for cat in cats:
+_series_cache = {"t": 0.0, "tickers": []}
+
+def crypto_series():
+    """Discover crypto series tickers once, re-check every 10 minutes.
+    Kalshi returns null (not []) for empty lists — coerce with `or []`."""
+    if _series_cache["tickers"] and time.time() - _series_cache["t"] < 600:
+        return _series_cache["tickers"]
+    matched, fifteen = [], []
+    for cat in ("Cryptocurrency", "Crypto", "Financials"):
         try:
-            series = get("/series", category=cat).get("series", [])
+            series = get("/series", category=cat).get("series") or []
         except Exception:
             continue
-        now = time.time()
         for s in series:
-            if not any(a in s.get("ticker", "") for a in ASSETS):
-                continue
-            try:
-                evs = get("/events", series_ticker=s["ticker"], status="open",
-                          with_nested_markets="true").get("events", [])
-            except Exception:
-                continue
-            for ev in evs:
-                mkts = ev.get("markets") or []
-                if not mkts:
-                    continue
-                close = min(_ts(m.get("close_time")) for m in mkts)
-                if 180 <= close - now <= 1260:
-                    ev["_close"] = close
-                    events.append(ev)
-        if events:
+            t = s.get("ticker") or ""
+            title = (s.get("title") or "").lower()
+            if any(a in t for a in ASSETS):
+                matched.append(t)
+                if "15" in t or "15" in title or \
+                        s.get("frequency") in ("15_minutes", "quarter_hourly"):
+                    fifteen.append(t)
+        if matched:
             break
+    tickers = fifteen or matched
+    if tickers:
+        _series_cache.update(t=time.time(), tickers=tickers)
+        print(f"discovered {len(tickers)} crypto series: {', '.join(tickers[:8])}"
+              + ("…" if len(tickers) > 8 else ""), flush=True)
+    return tickers
+
+def discover_15m_events():
+    """Crypto events whose live window closes 3-21 minutes out."""
+    events, now = [], time.time()
+    for tk in crypto_series():
+        try:
+            evs = get("/events", series_ticker=tk, status="open",
+                      with_nested_markets="true").get("events") or []
+        except Exception:
+            continue
+        for ev in evs:
+            mkts = ev.get("markets") or []
+            if not mkts:
+                continue
+            close = min(_ts(m.get("close_time")) for m in mkts)
+            if 180 <= close - now <= 1260:
+                ev["_close"] = close
+                events.append(ev)
     return events
 
 def poll_once(hist):
